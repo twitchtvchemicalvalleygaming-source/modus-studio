@@ -1,0 +1,64 @@
+name: Publish release assets
+
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release files
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          curl -fL --retry 4 --retry-delay 5 --connect-timeout 20 -o release/latest.json "https://files.catbox.moe/nc4d4m.json"
+          curl -fL --retry 4 --retry-delay 5 --connect-timeout 20 -o release/modus-windows-x64.zip "https://files.catbox.moe/qfebii.zip"
+          curl -fL --retry 4 --retry-delay 5 --connect-timeout 20 -o release/modus-linux-x64.tar.gz "https://files.catbox.moe/r3dgd3.gz"
+          ls -l release
+      - name: Verify SHA-256
+        run: |
+          set -euo pipefail
+          echo "e45e2e6526eb6154afb75cc45ec34b82b64fd1f7face83f95a4e20cd3850e444  release/latest.json" | sha256sum -c -
+          echo "8c613c144f686a1164c9666ae21304b37b231eb098af8c75bbb805b1e0939f88  release/modus-windows-x64.zip" | sha256sum -c -
+          echo "f41485369c19a615d4345be68a6fe80135ad8ff15f7e20542cbd2b75a3606753  release/modus-linux-x64.tar.gz" | sha256sum -c -
+      - name: Upload assets to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          API="https://uploads.github.com/repos/${REPO}/releases/506336010/assets"
+          upload_asset() {
+            local name="$1"
+            local file="$2"
+            local ctype="$3"
+            local label="$4"
+            local resp code body msg
+            resp=$(curl -sS -w "\n%{http_code}" -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: ${ctype}" -H "Accept: application/vnd.github+json" --data-binary @"${file}" "${API}?name=${name}&label=${label}") || resp="request failed"
+            code="${resp##*$'\n'}"
+            body="${resp%$'\n'*}"
+            echo "Upload ${name}: HTTP ${code}"
+            if [ "${code}" != "201" ]; then
+              msg=$(printf '%s' "${body}" | tr '\n' ' ' | cut -c1-400)
+              echo "::error title=Upload ${name} failed::HTTP ${code}: ${msg}"
+              return 1
+            fi
+          }
+          upload_asset latest.json release/latest.json application/json Update%20feed
+          upload_asset modus-windows-x64.zip release/modus-windows-x64.zip application/zip Windows%2010%20%2F%2011%20x64
+          upload_asset modus-linux-x64.tar.gz release/modus-linux-x64.tar.gz application/gzip Linux%20x86_64
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: gh api --method PATCH "repos/${REPO}/releases/506336010" -F draft=false -f make_latest=true >/dev/null
+      - name: Verify release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release view v1.21.1 --repo "${GITHUB_REPOSITORY}" --json url,isDraft,assets
