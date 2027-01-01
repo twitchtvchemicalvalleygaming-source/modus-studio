@@ -34,9 +34,25 @@ jobs:
         run: |
           set -euo pipefail
           API="https://uploads.github.com/repos/${REPO}/releases/506115377/assets"
-          curl -fsS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: application/json" -H "Accept: application/vnd.github+json" --data-binary @release/latest.json "${API}?name=latest.json&label=Update%20feed" >/dev/null
-          curl -fsS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: application/zip" -H "Accept: application/vnd.github+json" --data-binary @release/modus-windows-x64.zip "${API}?name=modus-windows-x64.zip&label=Windows%2010%20%2F%2011%20x64" >/dev/null
-          curl -fsS -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: application/gzip" -H "Accept: application/vnd.github+json" --data-binary @release/modus-linux-x64.tar.gz "${API}?name=modus-linux-x64.tar.gz&label=Linux%20x86_64" >/dev/null
+          upload_asset() {
+            local name="$1"
+            local file="$2"
+            local ctype="$3"
+            local label="$4"
+            local resp code body msg
+            resp=$(curl -sS -w "\n%{http_code}" -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: ${ctype}" -H "Accept: application/vnd.github+json" --data-binary @"${file}" "${API}?name=${name}&label=${label}") || resp="request failed"
+            code="${resp##*$'\n'}"
+            body="${resp%$'\n'*}"
+            echo "Upload ${name}: HTTP ${code}"
+            if [ "${code}" != "201" ]; then
+              msg=$(printf '%s' "${body}" | tr '\n' ' ' | cut -c1-400)
+              echo "::error title=Upload ${name} failed::HTTP ${code}: ${msg}"
+              return 1
+            fi
+          }
+          upload_asset latest.json release/latest.json application/json Update%20feed
+          upload_asset modus-windows-x64.zip release/modus-windows-x64.zip application/zip Windows%2010%20%2F%2011%20x64
+          upload_asset modus-linux-x64.tar.gz release/modus-linux-x64.tar.gz application/gzip Linux%20x86_64
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
